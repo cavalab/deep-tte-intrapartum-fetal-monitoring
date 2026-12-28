@@ -119,7 +119,7 @@ def load_landmark_data(
         Elapsed endpoint (or offset before trace end) in seconds.
     from_end : bool, default=False
         Interpret ``landmark_seconds`` as an endpoint offset before trace end.
-    missing : {"ffill", "zeros", "drop"}, default="ffill"
+    missing : {"ffill", "zeros"}, default="ffill"
         Signal missingness policy applied before chunking.
     lab_order_delay, horizon : int
         Lab timeliness settings in minutes.
@@ -149,6 +149,8 @@ def load_landmark_data(
     history_window_count = int(history_window_count)
     if history_window_count < 1:
         raise ValueError("history_window_count must be positive")
+    if missing not in {"ffill", "zeros"}:
+        raise ValueError("missing must be ffill or zeros; dropping samples changes trace timing")
     if chunk_missingness_max_fraction is not None:
         chunk_missingness_max_fraction = float(chunk_missingness_max_fraction)
         if chunk_missingness_max_fraction > 1:
@@ -198,32 +200,24 @@ def load_landmark_data(
         pid = _normalise_pid(trace.PID)
         if require_label and pid not in labels.index:
             continue
-        arrays, observed_arrays = [], []
         hdf_trace = utils._read_hdf5_trace(h5f, pid, features=features) if h5f else None
-        for feature_index, feature in enumerate(features):
-            values = (
-                np.asarray(hdf_trace[:, feature_index], dtype=float).ravel()
-                if hdf_trace is not None
-                else np.asarray(trace[feature], dtype=float).ravel()
-            )
-            observed = np.isfinite(values).astype(np.float32, copy=False)
-            if missing == "ffill":
-                values = pd.Series(values).ffill().bfill().to_numpy()
-            elif missing == "zeros":
-                values = np.nan_to_num(values, nan=0.0)
-            elif missing == "drop":
-                values = pd.Series(values).dropna().to_numpy()
-                observed = np.ones(len(values), dtype=np.float32)
-            else:
-                raise ValueError("missing must be ffill, zeros, or drop")
-            arrays.append(values)
-            observed_arrays.append(observed)
-        if missingness_indicator_channels:
-            arrays.extend(observed_arrays)
-        total = max((len(values) for values in arrays), default=0)
+        total = len(hdf_trace)
         endpoint = total - endpoint_target if from_end else endpoint_target
         if endpoint < chunk_window_size or endpoint > total:
             continue
+        # Impute only the trace available at the landmark. Backfilling from the
+        # rest of the tracing would introduce values observed in the future.
+        prefix = hdf_trace[:endpoint]
+        filled = utils._fill_missing_trace(prefix, missing)
+        if not np.isfinite(filled).all():
+            # There is no observed value for at least one signal at this time.
+            continue
+        arrays, observed_arrays = [], []
+        for feature_index in range(len(features)):
+            arrays.append(filled[:, feature_index])
+            observed_arrays.append(np.isfinite(prefix[:, feature_index]).astype(np.float32, copy=False))
+        if missingness_indicator_channels:
+            arrays.extend(observed_arrays)
         if pid in labels.index:
             row = labels.loc[pid].to_dict()
         else:
@@ -1082,7 +1076,8 @@ def evaluate_landmark_suite(
     target_names, target_indices, include_delivery :
         Outcome curves and target-column mapping to report.
     splits_file : str | None
-        PID-to-fold table used to partition train versus validation data.
+        PID-to-fold table used to partition training, validation, and test
+        tracings. Without one, cohort membership comes from the label files.
     require_label : bool
         Whether chunks without observed pH are excluded before loading.
     missingness_indicator_channels : bool
@@ -1098,21 +1093,25 @@ def evaluate_landmark_suite(
         Landmark metric table and per-PID raw risk-score table.
     """
     if splits_file is not None:
-        folds = pd.read_csv(splits_file).set_index("PID")["fold"]
-
-        def train_select(pids):
-            """Select PIDs assigned to the training fold."""
-            return np.asarray([folds.get(pid, "Train") == "Train" for pid in pids])
-
-        def val_select(pids):
-            """Select PIDs assigned to the validation fold."""
-            return np.asarray([folds.get(pid, "Train") == "Validation" for pid in pids])
+        folds = utils.load_patient_splits(splits_file)
+        train_pids = set(folds.index[folds == "Train"])
+        val_pids = set(folds.index[folds == "Validation"])
+        test_pids = set(folds.index[folds == "Test"])
+        if test_label_file and not test_pids:
+            test_pids = utils.load_label_pids(test_label_file)
+            if test_pids & (train_pids | val_pids):
+                raise ValueError("Test label PIDs overlap with training or validation folds")
     else:
-        def train_select(pids):
-            """Use all PIDs as training references when no split table is supplied."""
-            return np.ones(len(pids), dtype=bool)
+        train_pids = utils.load_label_pids(train_label_file)
+        val_pids = train_pids
+        test_pids = utils.load_label_pids(test_label_file) if test_label_file else set()
+    development_pids = train_pids | val_pids
 
-        val_select = train_select
+    def train_select(pids):
+        return np.asarray([pid in train_pids for pid in pids], dtype=bool)
+
+    def val_select(pids):
+        return np.asarray([pid in val_pids for pid in pids], dtype=bool)
     suite_started = time.monotonic()
     records, predictions = [], []
     print(
@@ -1139,20 +1138,20 @@ def evaluate_landmark_suite(
             chunk_missingness_max_fraction=chunk_missingness_max_fraction,
             history_window_count=history_window_count,
             progress_label=landmark_label,
+            pids=development_pids,
         )
         if not len(base.PIDs):
             print(
-                f"[evaluation] {landmark_label}: no tracing reaches this landmark; skipping",
+                f"[evaluation] {landmark_label}: no development tracing reaches this landmark",
                 flush=True,
             )
-            continue
         train_data, val_data = _subset(base, train_select(base.PIDs)), _subset(base, val_select(base.PIDs))
         print(
             f"[evaluation] {landmark_label}: cohort ready; train n={len(train_data.PIDs):,}, "
             f"validation n={len(val_data.PIDs):,}",
             flush=True,
         )
-        if len(train_data.PIDs) and len(val_data.PIDs):
+        if len(val_data.PIDs):
             result = evaluate_time_to_event(
                 train_data=train_data, eval_data=val_data, prediction=prediction,
                 split_name="Validation", target_names=target_names, include_delivery=include_delivery,
@@ -1173,8 +1172,9 @@ def evaluate_landmark_suite(
                 chunk_missingness_max_fraction=chunk_missingness_max_fraction,
                 history_window_count=history_window_count,
                 progress_label=f"{landmark_label} test",
+                pids=test_pids,
             )
-            if len(train_data.PIDs) and len(test_data.PIDs):
+            if len(test_data.PIDs):
                 result = evaluate_time_to_event(
                     train_data=train_data, eval_data=test_data, prediction=prediction,
                     split_name="Test", target_names=target_names, include_delivery=include_delivery,
@@ -1196,13 +1196,13 @@ def evaluate_landmark_suite(
             chunk_missingness_max_fraction=chunk_missingness_max_fraction,
             history_window_count=history_window_count,
             progress_label=landmark_label,
+            pids=development_pids,
         )
         if not len(base.PIDs):
             print(
-                f"[evaluation] {landmark_label}: no tracing reaches this landmark; skipping",
+                f"[evaluation] {landmark_label}: no development tracing reaches this landmark",
                 flush=True,
             )
-            continue
         for split_name, data in [("Validation", _subset(base, val_select(base.PIDs)))]:
             if len(data.PIDs):
                 result = evaluate_time_to_event(
@@ -1225,6 +1225,7 @@ def evaluate_landmark_suite(
                 chunk_missingness_max_fraction=chunk_missingness_max_fraction,
                 history_window_count=history_window_count,
                 progress_label=f"{landmark_label} test",
+                pids=test_pids,
             )
             if len(test_data.PIDs):
                 result = evaluate_time_to_event(
