@@ -81,6 +81,7 @@ def evaluate_bundle(
     observed_names = [f"pH < {threshold:g}" for threshold, _ in discover_ph_threshold_columns(
         utils.load_label_table(test_label_file).columns
     )]
+    test_pids = utils.load_label_pids(test_label_file)
     if observed_names != target_names:
         raise ValueError(
             f"Label thresholds {observed_names} do not match bundle targets {target_names}."
@@ -126,6 +127,7 @@ def evaluate_bundle(
             chunk_window_size=configured_window, lab_order_delay=float(lab_order_delay),
             sample_rate_hz=rate, feature_kind=feature_kind,
             cache_dir=landmark_cache_dir, require_acceleration=require_acceleration,
+            pids=test_pids,
         )
         if len(panel.PIDs):
             score(panel, landmark=landmark, from_end=False)
@@ -135,6 +137,7 @@ def evaluate_bundle(
             chunk_window_size=configured_window, lab_order_delay=float(lab_order_delay),
             sample_rate_hz=rate, feature_kind=feature_kind,
             cache_dir=landmark_cache_dir, require_acceleration=require_acceleration,
+            pids=test_pids,
         )
         if len(panel.PIDs):
             score(panel, landmark=landmark, from_end=True)
