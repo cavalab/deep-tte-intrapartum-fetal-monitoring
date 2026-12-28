@@ -220,7 +220,12 @@ class PartialLabelDeepHit(DeepHit):
 
     def __init__(self, *args, missing_delivery_loss_weight=1.0, **kwargs):
         """Initialize partially labeled DeepHit and its delivery-only loss weight."""
+
         self.missing_delivery_loss_weight = float(missing_delivery_loss_weight)
+
+        if not np.isfinite(self.missing_delivery_loss_weight) or self.missing_delivery_loss_weight < 0:
+            raise ValueError("missing_delivery_loss_weight must be finite and non-negative")
+
         super().__init__(*args, **kwargs)
 
     def make_dataloader(self, data, batch_size, shuffle, num_workers=0):
@@ -279,7 +284,7 @@ class PartialLabelDeepHit(DeepHit):
 
         total = (
             observed.sum() / total_count * observed_loss
-            + missing.sum() / total_count * missing_loss
+            + self.missing_delivery_loss_weight * missing.sum() / total_count * missing_loss
         )
         return {
             "loss": total,
