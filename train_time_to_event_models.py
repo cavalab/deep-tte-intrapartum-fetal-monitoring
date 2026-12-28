@@ -32,6 +32,7 @@ from methods.competing_risks_survival import (
     delivery_pmf_from_competing,
     threshold_cumulative_risks,
 )
+from methods.pretrained_statistics import checkpoint_feature_stats, checkpoint_sample_rate
 from time_to_event_data import RandomChunkLoader, lab_metadata
 from methods.marked_survival import (
     MarkedDeepHitNet,
@@ -62,6 +63,26 @@ def _threshold_name(threshold):
         Canonical label such as ``"pH < 7.2"``.
     """
     return f"pH < {float(threshold):g}"
+
+
+def _validate_feature_stats(stats, expected_channels):
+    """Validate the training-time min/max values used by a checkpoint."""
+
+    if not isinstance(stats, (list, tuple)) or len(stats) != expected_channels:
+        raise ValueError(f"checkpoint_feature_stats must contain {expected_channels} channel entries")
+
+    validated = []
+    for entry in stats:
+        if not isinstance(entry, dict) or "min" not in entry or "max" not in entry:
+            raise ValueError("Each feature-stat entry must contain min and max")
+
+        lower, upper = float(entry["min"]), float(entry["max"])
+        if not np.isfinite(lower) or not np.isfinite(upper) or upper < lower:
+            raise ValueError("Feature-stat bounds must be finite and ordered")
+
+        validated.append({"min": lower, "max": upper})
+
+    return validated
 
 
 def _resolve_event_label(columns, requested_label):
@@ -625,6 +646,7 @@ class Trainer:
                  chunk_eligibility_cache_dir="cache/chunk_eligibility",
                  fit_kwargs="{}", eval_only=False, checkpoint_path="auto",
                  checkpoint_cuts=None,
+                 checkpoint_feature_stats=None,
                  evaluation_name="evaluation",
                  skip_missing_checkpoint=True):
         """Store data, model, optimization, and reporting configuration.
@@ -745,6 +767,10 @@ class Trainer:
             Evaluation-time delivery cuts in seconds from the checkpoint's
             training grid. This must be supplied when evaluating on a cohort
             whose data cannot reconstruct the checkpoint's training grid.
+        checkpoint_feature_stats : sequence[dict] | None, default=None
+            Optional training-time channel min/max values. If omitted during
+            evaluation, they are read from the checkpoint configuration or the
+            fixed statistics for the selected paper models.
         evaluation_name : str, default="evaluation"
             Version label appended to evaluation-only artifacts. Change this
             when retaining results from multiple evaluator revisions.
@@ -759,6 +785,9 @@ class Trainer:
         if isinstance(checkpoint_cuts, str):
             checkpoint_cuts = json.loads(checkpoint_cuts)
         self.checkpoint_cuts = checkpoint_cuts
+        if isinstance(checkpoint_feature_stats, str):
+            checkpoint_feature_stats = json.loads(checkpoint_feature_stats)
+        self.checkpoint_feature_stats = checkpoint_feature_stats
         self.competing_head = str(self.competing_head).strip().lower()
         if self.competing_head not in {"joint", "cause_specific"}:
             raise ValueError("competing_head must be 'joint' or 'cause_specific'")
@@ -1180,12 +1209,17 @@ class Trainer:
             split_path = Path(self.splits_file)
             if not split_path.is_file():
                 raise FileNotFoundError(f"splits_file does not exist: {split_path}")
-            folds = pd.read_csv(split_path).set_index("PID")["fold"]
-            frame["fold"] = frame.PID.map(folds).fillna("Train")
+            folds = utils.load_patient_splits(split_path)
+            frame["fold"] = frame.PID.map(folds)
+            unassigned = int(frame["fold"].isna().sum())
+            if unassigned:
+                print(f"[setup] excluding {unassigned} traces without an assigned fold", flush=True)
         train_frame = frame[frame.fold == "Train"].reset_index(drop=True)
         val_frame = frame[frame.fold == "Validation"].reset_index(drop=True)
-        if val_frame.empty:
-            val_frame = train_frame.copy()
+        if train_frame.empty:
+            raise ValueError("No eligible traces are assigned to the training fold")
+        if val_frame.empty and not self.eval_only:
+            raise ValueError("Training requires eligible traces in a separate validation fold")
         print(
             f"[setup] eligible PIDs: train={len(train_frame)} validation={len(val_frame)} "
             f"thresholds={thresholds.tolist()}",
@@ -1241,16 +1275,43 @@ class Trainer:
                 ]
             )
         labtrans = LabTransDiscreteTime(cuts)
-        print(
-            f"[setup] computing feature statistics from {len(train_frame)} training traces", flush=True
-        )
-        stats = utils.compute_hdf5_feature_stats(
-            self.trace_file, train_frame.PID, features=self.features,
-            missing_data_method="ffill", progress_bar=self.progress_bar,
-        )
-        if effective_elapsed_time_channel:
-            max_elapsed_seconds = float(train_frame.trace_length.max()) / rate
-            stats.append({"min": 0.0, "max": max_elapsed_seconds})
+        expected_stats = len(self.features) + int(effective_elapsed_time_channel)
+        if self.eval_only:
+            stats = self.checkpoint_feature_stats
+            if stats is None:
+                checkpoint = Path(self.checkpoint_path)
+                if not checkpoint.is_file() and self.skip_missing_checkpoint:
+                    self._record_skipped_evaluation(f"Evaluation checkpoint not found: {checkpoint}")
+                    return
+                candidates = (
+                    checkpoint.with_name(checkpoint.stem + "_training_config.json"),
+                    checkpoint.parent.parent / (checkpoint.stem + "_training_config.json"),
+                )
+                config_path = next((path for path in candidates if path.is_file()), None)
+                if config_path is None:
+                    raise ValueError("Evaluation requires the checkpoint's training configuration")
+                config = json.loads(config_path.read_text())
+                if (config.get("mode") != self.mode or config.get("features") != list(self.features)
+                        or bool(config.get("elapsed_time_channel")) != effective_elapsed_time_channel):
+                    raise ValueError("Checkpoint configuration does not match the evaluation model inputs")
+                training_rate = checkpoint_sample_rate(config)
+                if training_rate is not None and not np.isclose(float(training_rate), rate):
+                    raise ValueError("Evaluation trace sample rate does not match checkpoint training rate")
+                stats = checkpoint_feature_stats(config)
+            stats = _validate_feature_stats(stats, expected_stats)
+            print("[setup] using checkpoint training feature statistics", flush=True)
+        else:
+            print(
+                f"[setup] computing feature statistics from {len(train_frame)} training traces", flush=True
+            )
+            stats = utils.compute_hdf5_feature_stats(
+                self.trace_file, train_frame.PID, features=self.features,
+                missing_data_method="ffill", progress_bar=self.progress_bar,
+            )
+            if effective_elapsed_time_channel:
+                max_elapsed_seconds = float(train_frame.trace_length.max()) / rate
+                stats.append({"min": 0.0, "max": max_elapsed_seconds})
+            stats = _validate_feature_stats(stats, expected_stats)
         print(f"[setup] feature statistics complete: {stats}", flush=True)
         target_kind = (
             "single" if self.mode == "survival"
@@ -1555,6 +1616,8 @@ class Trainer:
                         "mode": self.mode,
                         "event_label": self.event_label,
                         "features": list(self.features),
+                        "feature_stats": stats,
+                        "sample_rate_hz": rate,
                         "durations": [float(value) for value in self.durations],
                         "cuts": (np.asarray(cuts, dtype=float) / rate).tolist(),
                         "chunk_window_size": int(self.chunk_window_size),
@@ -1563,6 +1626,7 @@ class Trainer:
                         "missingness_indicator_channels": bool(self.missingness_indicator_channels),
                         "elapsed_time_channel": bool(self.elapsed_time_channel),
                         "elapsed_time_feature": bool(self.elapsed_time_feature),
+                        "elapsed_time_scale_seconds": float(self.elapsed_time_scale_seconds),
                         "chunk_missingness_max_fraction": self.chunk_missingness_max_fraction,
                         "model": self._model_metadata(),
                         "imputation": self._imputation_metadata(),

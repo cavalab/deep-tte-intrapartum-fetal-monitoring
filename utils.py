@@ -26,6 +26,7 @@ def _fill_missing_trace(trace: np.ndarray, method: str) -> np.ndarray:
     method = str(method).lower()
     if method == "none":
         return trace
+    trace[~np.isfinite(trace)] = np.nan
     if method == "ffill":
         for channel in range(trace.shape[1]):
             trace[:, channel] = pd.Series(trace[:, channel]).ffill().bfill()
@@ -87,6 +88,41 @@ def load_hdf5_index(trace_file: str | Path) -> pd.DataFrame:
 def load_label_table(label_file: str | Path) -> pd.DataFrame:
     """Load a train/test label split from its parquet sidecar."""
     return pd.read_parquet(label_file)
+
+
+def load_label_pids(label_file: str | Path) -> set[str]:
+    """Return the cohort IDs in a label file, including rows with missing pH."""
+
+    labels = pd.read_parquet(label_file, columns=["PID"])
+    if labels["PID"].isna().any():
+        raise ValueError("Label file contains a missing PID")
+
+    return set(_decode_hdf5_strings(labels["PID"].to_numpy()).astype(str))
+
+
+def load_patient_splits(splits_file: str | Path) -> pd.Series:
+    """Load an explicit PID-to-fold assignment without assuming a missing fold."""
+
+    frame = pd.read_csv(splits_file, dtype={"PID": "string"})
+
+    if not {"PID", "fold"}.issubset(frame.columns):
+        raise ValueError("Split file must contain PID and fold columns")
+
+    if frame["PID"].isna().any() or frame["fold"].isna().any():
+        raise ValueError("Split file contains a missing PID or fold")
+
+    frame["PID"] = frame["PID"].astype(str)
+    frame["fold"] = frame["fold"].astype(str).str.strip()
+
+    if frame["PID"].duplicated().any():
+        raise ValueError("Split file must contain at most one row per PID")
+
+    invalid = set(frame["fold"]) - {"Train", "Validation", "Test"}
+
+    if invalid:
+        raise ValueError(f"Unrecognized patient folds: {sorted(invalid)}")
+
+    return frame.set_index("PID")["fold"]
 
 
 def filter_labs_by_time_delay(frame: pd.DataFrame, lab_order_delay: float = 30, horizon: float = 0) -> pd.DataFrame:

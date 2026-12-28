@@ -515,9 +515,12 @@ class RandomChunkLoader:
             requested, physical channels followed by the elapsed-time channel
             and then binary observed-value masks.
         """
-        trace = utils._read_hdf5_trace(h5f, row.PID, features=self.features)
+        endpoint = int(start) + self.chunk_window_size
+        trace = utils._read_hdf5_trace(h5f, row.PID, features=self.features)[:endpoint]
         observed = np.isfinite(trace).astype(np.float32, copy=False)
         trace = utils._fill_missing_trace(trace, self.missing_data_method)
+        if not np.isfinite(trace).all():
+            raise ValueError("A signal has no observed values before the selected chunk endpoint")
         if self.elapsed_time_channel:
             elapsed_channel = (
                 np.arange(len(trace), dtype=np.float32) / self.sample_rate_hz
@@ -786,9 +789,11 @@ class RandomChunkLoader:
         history = np.full(shape, np.nan, dtype=np.float32)
         first_start = int(endpoint) - available * width
         destination = self.history_window_count - available
-        raw_trace = utils._read_hdf5_trace(h5f, row.PID, features=self.features)
+        raw_trace = utils._read_hdf5_trace(h5f, row.PID, features=self.features)[:int(endpoint)]
         observed = np.isfinite(raw_trace)
         trace = utils._fill_missing_trace(raw_trace, self.missing_data_method)
+        if not np.isfinite(trace).all():
+            raise ValueError("A signal has no observed values before the selected history endpoint")
         if self.elapsed_time_channel:
             elapsed_channel = (
                 np.arange(len(trace), dtype=np.float32) / self.sample_rate_hz

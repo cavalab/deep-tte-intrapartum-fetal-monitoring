@@ -153,6 +153,10 @@ def load_hdf5_chunked_optional_labels(
     """
     if chunk_window_size <= 0 or overlap < 0 or overlap >= chunk_window_size:
         raise ValueError("chunk_window_size must be positive and exceed overlap")
+    
+    if missing not in {"ffill", "zeros"}:
+        raise ValueError("missing must be ffill or zeros; dropping samples changes trace timing")
+
     trace_file, label_file = str(trace_file), str(label_file)
     sample_rate_hz = utils.infer_sample_rate_hz(trace_file)
     is_hdf5 = trace_file.endswith((".h5", ".hdf5"))
@@ -166,6 +170,8 @@ def load_hdf5_chunked_optional_labels(
     missing_columns = set(required_columns).difference(labels.columns)
     if missing_columns:
         raise ValueError(f"Label file is missing columns: {sorted(missing_columns)}")
+    
+    labels["PID"] = labels["PID"].map(_normalise_pid)
 
     # Timeliness controls whether the mark is observed, never whether the
     # tracing contributes to delivery-time learning.
@@ -186,7 +192,6 @@ def load_hdf5_chunked_optional_labels(
         raise ValueError(
             "Optional-label loading requires at most one eligible lab row per PID."
         )
-    labels["PID"] = labels["PID"].map(_normalise_pid)
     labels_by_pid = labels.set_index("PID")
 
     stride = chunk_window_size - overlap
@@ -198,28 +203,26 @@ def load_hdf5_chunked_optional_labels(
     with h5_context as h5f:
         for _, trace in traces.iterrows():
             pid = _normalise_pid(trace["PID"])
-            arrays = []
             hdf_trace = utils._read_hdf5_trace(h5f, pid, features=features) if h5f else None
-            for feature_index, feature in enumerate(features):
-                values = (
-                    np.asarray(hdf_trace[:, feature_index], dtype=float).ravel()
-                    if hdf_trace is not None
-                    else np.asarray(trace[feature], dtype=float).ravel()
-                )
-                if missing == "ffill":
-                    values = pd.Series(values).ffill().bfill().to_numpy()
-                elif missing == "zeros":
-                    values = np.nan_to_num(values, nan=0.0)
-                elif missing == "drop":
-                    values = pd.Series(values).dropna().to_numpy()
-                arrays.append(values)
+
+            total_len = len(hdf_trace)
+            observed = np.isfinite(hdf_trace)
+
+            first_observed = [
+                int(np.flatnonzero(observed[:, index])[0]) if observed[:, index].any() else total_len
+                for index in range(len(features))
+            ]
+
+            filled = utils._fill_missing_trace(hdf_trace, missing)
+            arrays = [filled[:, index] for index in range(len(features))]
+
             if elapsed_time_channel:
-                total_elapsed_length = max((len(values) for values in arrays), default=0)
-                arrays.append(np.arange(total_elapsed_length, dtype=float) / sample_rate_hz)
-            total_len = max((len(values) for values in arrays), default=0)
+                arrays.append(np.arange(total_len, dtype=float) / sample_rate_hz)
+
             if duration_filter is not None:
                 minimum, maximum = duration_filter
                 seconds = total_len / float(sample_rate_hz)
+
                 if (minimum is not None and seconds < minimum) or (
                     maximum is not None and seconds >= maximum
                 ):
@@ -228,13 +231,20 @@ def load_hdf5_chunked_optional_labels(
                 continue
             starts = list(range(0, total_len - chunk_window_size + 1, stride))
             final_start = total_len - chunk_window_size
+
             if starts[-1] != final_start:
                 starts.append(final_start)
+
             if pid in labels_by_pid.index:
                 label_values = labels_by_pid.loc[pid].to_dict()
             else:
                 label_values = {column: np.nan for column in label_columns}
+
             for start in starts:
+                # A full-trace forward/backfill agrees with prefix-only filling
+                # once each signal has been observed before this endpoint.
+                if missing == "ffill" and any(index >= start + chunk_window_size for index in first_observed):
+                    continue
                 sample = np.full((chunk_window_size, len(arrays)), np.nan, dtype=float)
                 for feature_index, values in enumerate(arrays):
                     end = min(start + chunk_window_size, len(values))
