@@ -97,6 +97,10 @@ uv run --active python -m postprocessing.postprocess_ctu_checkpoints \
   --output-dir results/ctu_external
 ```
 
+The selected marked and competing-risk models use the fixed training statistics
+in `methods/pretrained_statistics.py`. Newly trained models save their own
+statistics with their checkpoint configuration.
+
 The external-validation notebook
 `postprocessing/external_model_auroc_comparison.ipynb` runs this checkpoint
 evaluation for the private final-selection archive and builds the paper table.
