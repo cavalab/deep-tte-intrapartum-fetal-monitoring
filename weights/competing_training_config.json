@@ -1,5 +1,5 @@
 {
-  "training_key": "ecdf2964f2024674",
+  "training_key": "c7a319086c192876",
   "mode": "competing",
   "features": ["toco", "fecg"],
   "sample_rate_hz": 0.25,
@@ -13,7 +13,7 @@
     "competing_head_batch_norm": true,
     "competing_head_dropout": 0.2
   },
-  "fit_kwargs": {"n_filters": 32, "depth": 2, "bottleneck_channels": 32, "kernel_sizes": [19, 9, 5]},
+  "fit_kwargs": {"n_filters": 32, "depth": 3, "bottleneck_channels": 32, "kernel_sizes": [79, 39, 19]},
   "elapsed_time_channel": true,
   "elapsed_time_feature": false,
   "missingness_indicator_channels": true,

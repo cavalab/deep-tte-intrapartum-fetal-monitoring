@@ -107,9 +107,9 @@ It returns delivery and pH-threshold cumulative risks on a time grid in seconds.
 
 Run [`notebooks/ctu_checkpoint_demo.ipynb`](notebooks/ctu_checkpoint_demo.ipynb)
 to load both time-to-event models and evaluate them on the included CTU data.
-It computes a retrospective AUROC and ROC curves for 20 minutes before the
-tracing end, treating that end as delivery. It does not save or include
-patient-level results.
+It computes threshold-specific and macro-average AUROCs and ROC curves
+at a selected landmark before the tracing end, treating that end as delivery.
+It does not save or include patient-level results.
 
 ```bash
 uv run jupyter lab notebooks/ctu_checkpoint_demo.ipynb

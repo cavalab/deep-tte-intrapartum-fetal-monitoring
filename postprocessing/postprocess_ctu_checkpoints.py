@@ -6,6 +6,8 @@ import json
 import traceback
 from pathlib import Path
 
+import utils
+from methods.pretrained_statistics import checkpoint_feature_stats, checkpoint_sample_rate
 from train_time_to_event_models import Trainer
 
 
@@ -69,6 +71,10 @@ def trainer_kwargs(checkpoint, config, args):
     durations = config.get("durations") or cuts
     if not isinstance(durations, list) or any(value is None for value in durations):
         durations = cuts
+    feature_stats = checkpoint_feature_stats(config)
+    training_rate = checkpoint_sample_rate(config)
+    if training_rate is not None and abs(float(training_rate) - utils.infer_sample_rate_hz(args.trace_file)) >= 1e-9:
+        raise ValueError("Evaluation trace sample rate does not match checkpoint training rate")
     digest = hashlib.sha256(str(checkpoint.resolve()).encode()).hexdigest()[:12]
     return {
         "trace_file": str(args.trace_file),
@@ -86,6 +92,7 @@ def trainer_kwargs(checkpoint, config, args):
         "random_state": int(config.get("random_state") or 42),
         "durations": durations,
         "checkpoint_cuts": cuts,
+        "checkpoint_feature_stats": feature_stats,
         # Marked/survival sidecars correctly record competing-head fields as
         # null because their architecture does not use them. Trainer still
         # validates constructor arguments, so provide harmless defaults.

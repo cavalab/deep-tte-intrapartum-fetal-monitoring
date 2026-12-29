@@ -14,7 +14,7 @@ FEATURE_STATS = [
 SAMPLE_RATE_HZ = 0.25
 MODEL_KEYS = {
     "0755ce23f7abbe2e": "marked",
-    "ecdf2964f2024674": "competing",
+    "c7a319086c192876": "competing",
 }
 
 
