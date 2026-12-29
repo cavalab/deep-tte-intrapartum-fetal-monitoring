@@ -7,7 +7,7 @@ fold. The output is saved under the ignored `results/` directory.
 
 The model keeps its original delivery-time grid, pH thresholds, input
 channels, and normalization. This example uses the marked DeepHit delivery
-loss and masked pH loss; it does not fit or evaluate the terminal classifier.
+loss and masked pH loss.
 
 ```python
 import json

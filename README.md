@@ -103,22 +103,6 @@ since tracing start. The prediction function adds the elapsed-time channel and
 uses the fixed training statistics in `methods/pretrained_statistics.py`.
 It returns delivery and pH-threshold cumulative risks on a time grid in seconds.
 
-The last-hour classifier has a separate loader:
-
-```python
-from pretrained_models import load_terminal_classifier
-
-classifier, predict_classifier = load_terminal_classifier()
-# probabilities = predict_classifier(tracings)
-```
-
-`tracings` has shape `[N, 901, 2]`, with TOCO and fetal heart rate sampled at
-0.25 Hz over one hour, including both endpoints. The predictor fills missing
-values and applies the recovered per-time-point training scalers. It returns
-seven probabilities per tracing; see [`weights/README.md`](weights/README.md)
-for their order and the required privacy review. The scaler file is currently
-kept local and ignored by Git until that review is complete.
-
 ## External validation demo
 
 Run [`notebooks/ctu_checkpoint_demo.ipynb`](notebooks/ctu_checkpoint_demo.ipynb)
@@ -157,8 +141,7 @@ training pass using the original preprocessing and marked loss.
 The external-validation notebook
 `postprocessing/external_model_auroc_comparison.ipynb` runs this checkpoint
 evaluation for the private final-selection archive and builds the paper table.
-Its classifier adapter uses the recovered 901-point scalers. The public demo
-above does not require that archive.
+The public demo above does not require that archive.
 For baseline bundles, use the companion command-line evaluator:
 
 ```bash
@@ -175,7 +158,7 @@ uv run --active python postprocessing/postprocess_ctu_baselines.py \
 From the repository root, run `postprocessing/model_selection.ipynb` first. It selects the best completed
 configuration in each model family and packages the selected metrics,
 predictions, histories, and checkpoints under `final_model_selection/`. Then
-run `notebooks/paper_figures.ipynb` to generate the paper figures from that
+run `notebooks/paper_figures.ipynb` to generate figures from that
 selection archive.
 
 ## Repository layout
