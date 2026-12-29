@@ -1,0 +1,23 @@
+CTU-UHB Intrapartum Cardiotocography Database, version 1.0.0
+Open Data Commons Attribution License v1.0 (ODC-BY-1.0)
+
+License: https://physionet.org/content/ctu-uhb-ctgdb/view-license/1.0.0/
+Source: https://physionet.org/content/ctu-uhb-ctgdb/1.0.0/
+DOI: https://doi.org/10.13026/C22013
+
+These files contain data derived from the CTU-UHB Intrapartum Cardiotocography
+Database, made available by Václav Chudáček, Jiří Spilka, Miroslav Burša,
+Petr Janků, Lukáš Hruban, Michal Huptych, and Lenka Lhotská through PhysioNet.
+The signals were preprocessed and resampled to 0.25 Hz; outcome columns were
+extracted from the source record headers. The data retains its ODC-BY-1.0
+license, independently of the license for this repository's code and models.
+
+Please cite:
+
+Chudáček V, Spilka J, Burša M, Janků P, Hruban L, Huptych M, Lhotská L.
+Open access intrapartum CTG database. BMC Pregnancy Childbirth. 2014;14:16.
+https://doi.org/10.1186/1471-2393-14-16
+
+Pollard T, Moody BE, Lehman L, Gow B, Fernandes C, Xie C, Johnson A,
+Mark RG, Heldt T. PhysioNet as a global platform for biomedical research.
+Nature Health. 2026. https://doi.org/10.1038/s44360-026-00096-z
