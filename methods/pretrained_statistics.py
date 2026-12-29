@@ -2,7 +2,7 @@
 
 The marked and competing-risk models share these statistics. The order is
 toco, fetal heart rate, then elapsed time in seconds. They do not apply to the
-last-hour classifier or to other independently trained checkpoints.
+other independently trained checkpoints.
 """
 
 FEATURE_STATS = [
