@@ -1,9 +1,7 @@
-# Private data
+# Data
 
-Place the private cohort HDF5 tracing stores and train/test label parquet files
-here. Tracing stores contain `tracings` and `index`; labels are kept in the
-train/test parquet sidecars. A `PID,fold` split CSV is also required.
+The public CTU-UHB external-validation files are included in
+[`CTU/`](CTU/README.md) under their own ODC-BY-1.0 license.
 
-The public CTU-UHB cohort can be downloaded and converted with
-`preprocessing/CTU/get_data.sh` followed by
-`python preprocessing/CTU/preprocess_ctu.py`.
+Private-cohort training requires HDF5 tracing stores, train/test label parquet
+files, and a `PID,fold` split CSV. Those private files are not included.

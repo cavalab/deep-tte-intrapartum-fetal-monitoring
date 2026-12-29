@@ -1,4 +1,7 @@
-# Adapted from:
+# Independent implementation of the InceptionTime architecture described in:
+# Ismail Fawaz et al., "InceptionTime: Finding AlexNet for Time Series Classification"
+# https://doi.org/10.1007/s10618-020-00710-y
+# Related reference implementations:
 # https://github.com/hfawaz/InceptionTime/blob/master/classifiers/inception.py
 # https://github.com/TheMrGhostman/InceptionTime-Pytorch
 import torch

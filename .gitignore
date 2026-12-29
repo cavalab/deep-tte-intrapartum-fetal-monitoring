@@ -13,10 +13,17 @@ htmlcov/
 # Private data and derived artifacts
 data/*
 !data/README.md
+!data/CTU/
+data/CTU/*
+!data/CTU/README.md
+!data/CTU/LICENSE
+!data/CTU/MFM_CTU_labs_test_all.parquet
+!data/CTU/MFM_CTU_tracings.sample_limit-all.sample_rate-025.horizon-0.max_gap_hours-18.window-full.min_length-30.tail_length-2880.missingness-none.h5
 pretrained/*
 !pretrained/README.md
 final_model_selection/*
 !final_model_selection/README.md
+/final_model_selection (submission)/
 results/
 results_*/
 cache/

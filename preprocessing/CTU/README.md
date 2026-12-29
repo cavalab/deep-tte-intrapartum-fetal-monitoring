@@ -1,5 +1,9 @@
 # CTU-UHB preprocessing
 
+Preprocessed 0.25 Hz public CTU-UHB tracings and all-cohort labels are included
+in [`data/CTU/`](../../data/CTU/README.md). Their separate ODC-BY-1.0 license
+and attribution are recorded there.
+
 The default workflow keeps source and generated data separate:
 
 ```text

@@ -3,9 +3,8 @@
 This repository contains the code used for the paper's deep time-to-event models for intrapartum fetal monitoring.
 It trains an InceptionTime encoder with marked and competing-risk DeepHit objectives, evaluates fixed clinical landmarks, and supports external evaluation on the public CTU-UHB cohort.
 
-The private study cohort, trained checkpoints, and final selection artifacts
-are deliberately not included. See the README in `data/`, `pretrained/`, and
-`final_model_selection/` for the expected private contents.
+The selected model weights and public CTU-UHB data are included. The private
+study cohort and model-selection results are not included.
 
 ## Setup
 
@@ -31,7 +30,9 @@ on the command line):
 - `MFM_labs_train.parquet` and `MFM_labs_test.parquet`;
 - `train_val_test_splits_extended.csv` with `PID` and `fold` columns.
 
-The public CTU-UHB data can be downloaded and converted into compatible files:
+Preprocessed public CTU-UHB tracings and outcomes are included under
+[`data/CTU/`](data/CTU/README.md). They are licensed separately under
+[ODC-BY-1.0](data/CTU/LICENSE). To download and regenerate them from PhysioNet:
 
 ```bash
 bash preprocessing/CTU/get_data.sh
@@ -84,26 +85,80 @@ Set scheduler-specific `account` and `partition` values in a local copy of the
 experiment configuration before creating or submitting batch scripts. To run a
 sweep as local processes, pass `--local true`.
 
-## Evaluate a checkpoint on CTU-UHB
+## Load the selected models
 
-Use the checkpoint replay script after CTU preprocessing:
+Load the marked or competing-risk model and its prediction function:
 
-```bash
-uv run --active python -m postprocessing.postprocess_ctu_checkpoints \
-  --checkpoint-dir pretrained/inceptiontime/checkpoints \
-  --trace-file data/MFM_CTU_tracings.sample_limit-all.sample_rate-025.horizon-0.max_gap_hours-18.window-full.min_length-30.tail_length-2880.missingness-none.h5 \
-  --train-labels data/MFM_CTU_labs_train.parquet \
-  --test-labels data/MFM_CTU_labs_test.parquet \
-  --output-dir results/ctu_external
+```python
+from pretrained_models import load_pretrained_model
+
+network, predict = load_pretrained_model("marked")  # or "competing"
+# curves = predict(chunks, elapsed_seconds)
 ```
 
-The selected marked and competing-risk models use the fixed training statistics
-in `methods/pretrained_statistics.py`. Newly trained models save their own
-statistics with their checkpoint configuration.
+`chunks` are one-hour, 0.25 Hz windows with shape `[N, 900, 4]`: TOCO, fetal
+heart rate, and their two binary observed-value masks. Signals must be forward
+filled before inference; `elapsed_seconds` contains each window's end time
+since tracing start. The prediction function adds the elapsed-time channel and
+uses the fixed training statistics in `methods/pretrained_statistics.py`.
+It returns delivery and pH-threshold cumulative risks on a time grid in seconds.
+
+The last-hour classifier has a separate loader:
+
+```python
+from pretrained_models import load_terminal_classifier
+
+classifier, predict_classifier = load_terminal_classifier()
+# probabilities = predict_classifier(tracings)
+```
+
+`tracings` has shape `[N, 901, 2]`, with TOCO and fetal heart rate sampled at
+0.25 Hz over one hour, including both endpoints. The predictor fills missing
+values and applies the recovered per-time-point training scalers. It returns
+seven probabilities per tracing; see [`weights/README.md`](weights/README.md)
+for their order and the required privacy review. The scaler file is currently
+kept local and ignored by Git until that review is complete.
+
+## External validation demo
+
+Run [`notebooks/ctu_checkpoint_demo.ipynb`](notebooks/ctu_checkpoint_demo.ipynb)
+to load both time-to-event models and evaluate them on the included CTU data.
+It computes a retrospective AUROC and ROC curves for 20 minutes before the
+tracing end, treating that end as delivery. It does not save or include
+patient-level results.
+
+```bash
+uv run jupyter lab notebooks/ctu_checkpoint_demo.ipynb
+```
+
+The returned `network` is a standard PyTorch module. For fine-tuning, use the
+same input preprocessing and outcome definitions, a separate training and
+validation cohort, and the corresponding marked or competing-risk loss in
+`methods/`. For example, freeze the encoder and set up an optimizer for the
+outcome heads:
+
+```python
+import torch
+
+network, _ = load_pretrained_model("marked")
+for parameter in network.encoder.parameters():
+    parameter.requires_grad = False
+network.train()
+network.encoder.eval()  # keep the frozen encoder's batch-normalization statistics
+optimizer = torch.optim.Adam(
+    (p for p in network.parameters() if p.requires_grad), lr=1e-4
+)
+```
+
+The inference function runs without gradients. The optimizer setup above does
+not train the model; see [the fine-tuning example](docs/fine_tuning.md) for a
+training pass using the original preprocessing and marked loss.
 
 The external-validation notebook
 `postprocessing/external_model_auroc_comparison.ipynb` runs this checkpoint
 evaluation for the private final-selection archive and builds the paper table.
+Its classifier adapter uses the recovered 901-point scalers. The public demo
+above does not require that archive.
 For baseline bundles, use the companion command-line evaluator:
 
 ```bash
@@ -139,3 +194,16 @@ selection archive.
 - `notebooks/paper_figures.ipynb`: paper figure generation from selected
   artifacts.
 - `experiments/`: reproducible sweep configuration.
+
+## Reference
+
+The InceptionTime classifier is an independent implementation of the
+architecture described in Ismail Fawaz et al., *InceptionTime: Finding AlexNet
+for Time Series Classification* (2020),
+[doi:10.1007/s10618-020-00710-y](https://doi.org/10.1007/s10618-020-00710-y).
+
+## Licensing
+
+The original project code, documentation, and model weights are licensed under
+[CC BY-NC 4.0](LICENSE). The included CTU-UHB data is licensed separately under
+[ODC-BY-1.0](data/CTU/LICENSE). See [LICENSING.md](LICENSING.md) for details.
